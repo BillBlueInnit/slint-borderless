@@ -37,7 +37,7 @@ If you draw the title bar yourself, all you need is the dependency and a single 
 ```toml
 [dependencies]
 slint = "1.18"
-slint-borderless = "0.1.2"
+slint-borderless = "0.1.3"
 ```
 
 When developing against a local checkout, use a path dependency:
@@ -113,11 +113,11 @@ Reference the crate both as a normal dependency and as a build dependency:
 ```toml
 [dependencies]
 slint = "1.18"
-slint-borderless = "0.1.2"
+slint-borderless = "0.1.3"
 
 [build-dependencies]
 slint-build = "1.18"
-slint-borderless = "0.1.2"
+slint-borderless = "0.1.3"
 ```
 
 ### build.rs

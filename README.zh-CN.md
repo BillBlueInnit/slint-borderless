@@ -34,7 +34,7 @@ crate 同时附带一个可选的 `Win32TitleBar` Slint 组件。它包含默认
 ```toml
 [dependencies]
 slint = "1.18"
-slint-borderless = "0.1.2"
+slint-borderless = "0.1.3"
 ```
 
 本仓库内开发时可使用路径依赖：
@@ -108,11 +108,11 @@ crate 发布的 `ui/titlebar.slint` 包含：
 ```toml
 [dependencies]
 slint = "1.18"
-slint-borderless = "0.1.2"
+slint-borderless = "0.1.3"
 
 [build-dependencies]
 slint-build = "1.18"
-slint-borderless = "0.1.2"
+slint-borderless = "0.1.3"
 ```
 
 ### build.rs

@@ -3937,7 +3937,7 @@ dependencies = [
 
 [[package]]
 name = "slint-borderless"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "i-slint-core",
  "raw-window-handle",
