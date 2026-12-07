@@ -2,32 +2,38 @@
 
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     panic::{AssertUnwindSafe, catch_unwind},
-    rc::Rc,
+    rc::{Rc, Weak},
+    time::Duration,
 };
 
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use slint::ComponentHandle;
+use i_slint_core::window::WindowInner;
+use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle};
+use slint::{ComponentHandle, Timer, TimerMode, platform::WindowAdapter};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
     Graphics::{
         Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DwmSetWindowAttribute},
         Gdi::ScreenToClient,
     },
+    System::Threading::{GetCurrentProcessId, GetCurrentThreadId},
     UI::{
+        Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
         HiDpi::{EnableNonClientDpiScaling, GetDpiForWindow, GetSystemMetricsForDpi},
         Input::KeyboardAndMouse::{TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent},
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
-            GWL_STYLE, GetClientRect, GetPropW, GetWindowLongPtrW, GetWindowRect, HTBOTTOM,
-            HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON,
-            HTMINBUTTON, HTNOWHERE, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsZoomed, MINMAXINFO,
-            NCCALCSIZE_PARAMS, RemovePropW, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE,
-            SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOMOVE,
-            SWP_NOSIZE, SWP_NOZORDER, SetPropW, SetWindowLongPtrW, SetWindowPos, WM_GETMINMAXINFO,
-            WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
-            WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SYSCOMMAND, WS_CAPTION, WS_MAXIMIZEBOX,
-            WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
+            EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY, EVENT_OBJECT_SHOW, GWL_STYLE, GetClientRect,
+            GetPropW, GetWindowLongPtrW, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT,
+            HTCAPTION, HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTNOWHERE, HTRIGHT,
+            HTTOP, HTTOPLEFT, HTTOPRIGHT, IsZoomed, MINMAXINFO, NCCALCSIZE_PARAMS, OBJID_WINDOW,
+            RemovePropW, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE, SM_CXPADDEDBORDER,
+            SM_CXSIZEFRAME, SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+            SWP_NOSIZE, SWP_NOZORDER, SetPropW, SetWindowLongPtrW, SetWindowPos,
+            WINEVENT_OUTOFCONTEXT, WM_GETMINMAXINFO, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST,
+            WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SYSCOMMAND,
+            WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
         },
     },
 };
@@ -38,16 +44,65 @@ use crate::{
 
 const SUBCLASS_ID: usize = 0x534C_4652; // "SLFR"
 const DWMWCP_ROUND: u32 = 2;
+const FRAME_STYLES: u32 = WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
 const FRAME_PROPERTY: &[u16] = &[
     's' as u16, 'l' as u16, 'i' as u16, 'n' as u16, 't' as u16, '-' as u16, 'b' as u16, 'o' as u16,
     'r' as u16, 'd' as u16, 'e' as u16, 'r' as u16, 'l' as u16, 'e' as u16, 's' as u16, 's' as u16,
     0,
 ];
 
+#[derive(Default)]
+struct Frames {
+    entries: HashMap<usize, Rc<FrameInner>>,
+    hook: HWINEVENTHOOK,
+}
+
+impl Drop for Frames {
+    fn drop(&mut self) {
+        if !self.hook.is_null() {
+            unsafe { UnhookWinEvent(self.hook) };
+        }
+    }
+}
+
+thread_local! {
+    static FRAMES: RefCell<Frames> = RefCell::default();
+}
+
+// Backends can restore their original WNDPROC before destroying an HWND. The
+// thread's WinEvent hook still sees destruction when the subclass misses it.
+unsafe extern "system" fn window_event(
+    _: HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    object: i32,
+    child: i32,
+    _: u32,
+    _: u32,
+) {
+    if object != OBJID_WINDOW || child != 0 || hwnd.is_null() {
+        return;
+    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let _ = FRAMES.try_with(|frames| {
+            for frame in frames.borrow().entries.values() {
+                if (event == EVENT_OBJECT_DESTROY && frame.hwnd.get() == hwnd)
+                    || !frame.is_attached()
+                {
+                    frame.schedule_check();
+                }
+            }
+        });
+    }));
+}
+
 pub struct FrameInner {
+    window: Weak<dyn WindowAdapter>,
+    automatic: Cell<bool>,
+    pending: Cell<Option<Timer>>,
+    check_scheduled: Cell<bool>,
     hwnd: Cell<HWND>,
-    attached: Cell<bool>,
-    original_style: Cell<u32>,
+    added_styles: Cell<u32>,
     options: FrameOptions,
     client_areas: RefCell<Vec<ClientArea>>,
     hover: Cell<Option<CaptionButton>>,
@@ -57,18 +112,134 @@ pub struct FrameInner {
 }
 
 impl FrameInner {
-    fn new(options: FrameOptions) -> Rc<Self> {
-        Rc::new(Self {
+    fn reserve(
+        window: &slint::Window,
+        options: FrameOptions,
+        automatic: bool,
+    ) -> Result<Rc<Self>, FrameError> {
+        validate_options(&options)?;
+        let window = Rc::downgrade(&WindowInner::from_pub(window).window_adapter());
+        let inner = Rc::new(Self {
+            window,
+            automatic: Cell::new(automatic),
+            pending: Cell::default(),
+            check_scheduled: Cell::new(false),
             hwnd: Cell::new(std::ptr::null_mut()),
-            attached: Cell::new(false),
-            original_style: Cell::new(0),
+            added_styles: Cell::new(0),
             client_areas: RefCell::new(options.client_areas.clone()),
             options,
             hover: Cell::new(None),
             pressed: Cell::new(None),
             handler: RefCell::new(None),
             last_error: RefCell::new(None),
+        });
+        FRAMES.with_borrow_mut(|frames| {
+            if frames
+                .entries
+                .values()
+                .any(|frame| frame.window.ptr_eq(&inner.window))
+            {
+                return Err(FrameError::AlreadyAttached);
+            }
+            if frames.hook.is_null() {
+                frames.hook = unsafe {
+                    SetWinEventHook(
+                        EVENT_OBJECT_CREATE,
+                        EVENT_OBJECT_SHOW,
+                        std::ptr::null_mut(),
+                        Some(window_event),
+                        GetCurrentProcessId(),
+                        GetCurrentThreadId(),
+                        WINEVENT_OUTOFCONTEXT,
+                    )
+                };
+                if frames.hook.is_null() {
+                    return Err(FrameError::WindowHandleUnavailable(
+                        std::io::Error::last_os_error().to_string(),
+                    ));
+                }
+            }
+            frames
+                .entries
+                .insert(Rc::as_ptr(&inner) as usize, inner.clone());
+            Ok(inner)
         })
+    }
+
+    fn release(&self) {
+        self.automatic.set(false);
+        drop(self.pending.take());
+        FRAMES.with_borrow_mut(|frames| {
+            frames.entries.remove(&(self as *const Self as usize));
+            if frames.entries.is_empty() {
+                *frames = Frames::default();
+            }
+        });
+    }
+
+    fn await_window(self: &Rc<Self>) {
+        self.schedule_check();
+        // An adapter may be dropped without creating a native window, or expose
+        // its handle after the creation event. Only pending frames need a retry.
+        let weak = Rc::downgrade(self);
+        let timer = Timer::default();
+        timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
+            if let Some(frame) = weak.upgrade() {
+                frame.check_window();
+            }
+        });
+        self.pending.set(Some(timer));
+    }
+
+    fn schedule_check(self: &Rc<Self>) {
+        if !self.check_scheduled.replace(true) {
+            let weak = Rc::downgrade(self);
+            Timer::single_shot(Duration::ZERO, move || {
+                if let Some(frame) = weak.upgrade() {
+                    frame.check_scheduled.set(false);
+                    frame.check_window();
+                }
+            });
+        }
+    }
+
+    fn check_window(self: &Rc<Self>) {
+        if !self.hwnd.get().is_null() {
+            if !self.is_attached() {
+                self.destroyed();
+            }
+            return;
+        }
+        if !self.automatic.get() {
+            return;
+        }
+        let Some(adapter) = self.window.upgrade() else {
+            self.release();
+            return;
+        };
+        if let Err(error) = try_install_window(adapter.window(), self) {
+            self.release();
+            self.fail(error);
+        }
+    }
+
+    fn destroyed(self: &Rc<Self>) {
+        self.hwnd.set(std::ptr::null_mut());
+        if self.automatic.get() {
+            self.await_window();
+        } else {
+            self.release();
+        }
+        self.pressed.set(None);
+        self.set_hover(None);
+        self.emit(FrameEvent::Detached);
+    }
+
+    fn scale_factor(&self, hwnd: HWND) -> f32 {
+        self.window.upgrade().map_or_else(
+            || unsafe { GetDpiForWindow(hwnd).max(96) as f32 / 96.0 },
+            |adapter| adapter.window().scale_factor(),
+        )
     }
 
     pub fn set_event_handler(&self, handler: Option<EventHandler>) {
@@ -84,44 +255,44 @@ impl FrameInner {
     }
 
     pub fn is_attached(&self) -> bool {
-        self.attached.get()
+        let hwnd = self.hwnd.get();
+        !hwnd.is_null()
+            && unsafe { GetPropW(hwnd, FRAME_PROPERTY.as_ptr()) }
+                == std::ptr::from_ref(self) as *mut _
     }
 
     pub fn last_error(&self) -> Option<FrameError> {
         self.last_error.borrow().clone()
     }
 
-    pub fn detach(&self) -> Result<(), FrameError> {
+    pub fn detach(self: &Rc<Self>) -> Result<(), FrameError> {
         let hwnd = self.hwnd.get();
-        if hwnd.is_null() || !self.attached.get() {
+        if hwnd.is_null() {
+            self.release();
             return Ok(());
         }
 
         unsafe {
-            let ref_data = GetPropW(hwnd, FRAME_PROPERTY.as_ptr());
-            if ref_data.is_null()
-                || RemoveWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID) == 0
-            {
+            if !self.is_attached() {
+                self.automatic.set(false);
+                self.destroyed();
+                return Ok(());
+            }
+            if RemoveWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID) == 0 {
                 return Err(FrameError::NativeDetachFailed);
             }
             RemovePropW(hwnd, FRAME_PROPERTY.as_ptr());
 
-            SetWindowLongPtrW(hwnd, GWL_STYLE, self.original_style.get() as _);
+            self.release();
             self.hwnd.set(std::ptr::null_mut());
-            self.attached.set(false);
+            if self.added_styles.get() != 0 {
+                let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+                SetWindowLongPtrW(hwnd, GWL_STYLE, (style & !self.added_styles.get()) as _);
+            }
             self.pressed.set(None);
+            refresh_frame(hwnd);
             self.set_hover(None);
-            SetWindowPos(
-                hwnd,
-                std::ptr::null_mut(),
-                0,
-                0,
-                0,
-                0,
-                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
-            );
             self.emit(FrameEvent::Detached);
-            drop(Rc::from_raw(ref_data as *const FrameInner));
         }
         Ok(())
     }
@@ -163,27 +334,8 @@ pub fn attach<C: ComponentHandle + 'static>(
     component: &C,
     options: FrameOptions,
 ) -> Result<Rc<FrameInner>, FrameError> {
-    validate_options(&options)?;
-    let inner = FrameInner::new(options);
-    let weak_component = component.as_weak();
-    let setup_inner = inner.clone();
-
-    component
-        .window()
-        .set_rendering_notifier(move |state, _graphics_api| {
-            if !matches!(state, slint::RenderingState::RenderingSetup) || setup_inner.is_attached()
-            {
-                return;
-            }
-            let Some(component) = weak_component.upgrade() else {
-                return;
-            };
-            if let Err(error) = install_window(component.window(), &setup_inner) {
-                setup_inner.fail(error);
-            }
-        })
-        .map_err(|error| FrameError::RenderingNotifierUnavailable(error.to_string()))?;
-
+    let inner = FrameInner::reserve(component.window(), options, true)?;
+    inner.await_window();
     Ok(inner)
 }
 
@@ -191,10 +343,14 @@ pub fn attach_window(
     window: &slint::Window,
     options: FrameOptions,
 ) -> Result<Rc<FrameInner>, FrameError> {
-    validate_options(&options)?;
-    let inner = FrameInner::new(options);
-    install_window(window, &inner)?;
-    Ok(inner)
+    let inner = FrameInner::reserve(window, options, false)?;
+    let error = match try_install_window(window, &inner) {
+        Ok(true) => return Ok(inner),
+        Ok(false) => FrameError::WindowHandleUnavailable(HandleError::Unavailable.to_string()),
+        Err(error) => error,
+    };
+    inner.release();
+    Err(error)
 }
 
 fn validate_options(options: &FrameOptions) -> Result<(), FrameError> {
@@ -208,15 +364,28 @@ fn validate_options(options: &FrameOptions) -> Result<(), FrameError> {
     Ok(())
 }
 
-fn install_window(window: &slint::Window, inner: &Rc<FrameInner>) -> Result<(), FrameError> {
+// Ok(false) means the backend supports native handles but has not created one yet.
+fn try_install_window(window: &slint::Window, inner: &Rc<FrameInner>) -> Result<bool, FrameError> {
     if inner.is_attached() {
         return Err(FrameError::AlreadyAttached);
     }
 
     let persistent = window.window_handle();
-    let borrowed = persistent
-        .window_handle()
-        .map_err(|error| FrameError::WindowHandleUnavailable(error.to_string()))?;
+    let borrowed = match persistent.window_handle() {
+        Ok(handle) => handle,
+        Err(HandleError::Unavailable) => return Ok(false),
+        Err(error) => {
+            // Slint falls back to its borrowed-handle interface when winit's owned
+            // handle is still pending. That fallback reports NotSupported.
+            if let Some(adapter) = inner.window.upgrade()
+                && let Some(native) = adapter.internal(i_slint_core::InternalToken)
+                && matches!(native.window_handle_06_rc(), Err(HandleError::Unavailable))
+            {
+                return Ok(false);
+            }
+            return Err(FrameError::WindowHandleUnavailable(error.to_string()));
+        }
+    };
     let RawWindowHandle::Win32(handle) = borrowed.as_raw() else {
         return Err(FrameError::NotAWin32Window);
     };
@@ -227,30 +396,22 @@ fn install_window(window: &slint::Window, inner: &Rc<FrameInner>) -> Result<(), 
             return Err(FrameError::AlreadyAttached);
         }
 
-        let original_style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
-        let required_style = original_style
-            | WS_CAPTION
-            | WS_THICKFRAME
-            | WS_SYSMENU
-            | WS_MINIMIZEBOX
-            | WS_MAXIMIZEBOX;
-        // `as _`: on 32-bit targets windows-sys aliases these to the `i32` variants.
-        SetWindowLongPtrW(hwnd, GWL_STYLE, required_style as _);
-        let _ = EnableNonClientDpiScaling(hwnd);
-
-        let raw_inner = Rc::into_raw(inner.clone());
+        let raw_inner = Rc::as_ptr(inner);
         if SetPropW(hwnd, FRAME_PROPERTY.as_ptr(), raw_inner as *mut _) == 0
             || SetWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID, raw_inner as usize) == 0
         {
             RemovePropW(hwnd, FRAME_PROPERTY.as_ptr());
-            drop(Rc::from_raw(raw_inner));
-            SetWindowLongPtrW(hwnd, GWL_STYLE, original_style as _);
             return Err(FrameError::NativeSubclassFailed);
         }
 
-        inner.original_style.set(original_style);
+        drop(inner.pending.take());
+        let original_style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+        inner.added_styles.set(FRAME_STYLES & !original_style);
         inner.hwnd.set(hwnd);
-        inner.attached.set(true);
+        if inner.added_styles.get() != 0 {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, (original_style | FRAME_STYLES) as _);
+        }
+        let _ = EnableNonClientDpiScaling(hwnd);
 
         if inner.options.rounded_corners {
             let preference = DWMWCP_ROUND;
@@ -262,18 +423,24 @@ fn install_window(window: &slint::Window, inner: &Rc<FrameInner>) -> Result<(), 
             );
         }
 
-        SetWindowPos(
-            hwnd,
-            std::ptr::null_mut(),
-            0,
-            0,
-            0,
-            0,
-            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
-        );
-        inner.emit(FrameEvent::Installed);
+        refresh_frame(hwnd);
+        if inner.is_attached() {
+            inner.emit(FrameEvent::Installed);
+        }
     }
-    Ok(())
+    Ok(true)
+}
+
+unsafe fn refresh_frame(hwnd: HWND) {
+    SetWindowPos(
+        hwnd,
+        std::ptr::null_mut(),
+        0,
+        0,
+        0,
+        0,
+        SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+    );
 }
 
 unsafe extern "system" fn subclass_proc(
@@ -284,23 +451,24 @@ unsafe extern "system" fn subclass_proc(
     _subclass_id: usize,
     ref_data: usize,
 ) -> LRESULT {
-    let raw_inner = ref_data as *const FrameInner;
     let result = catch_unwind(AssertUnwindSafe(|| {
-        handle_message(&*raw_inner, hwnd, message, wparam, lparam)
+        // Keep the frame alive across reentrant user callbacks and native messages.
+        let frame = FRAMES
+            .try_with(|frames| frames.borrow().entries.get(&ref_data).cloned())
+            .ok()
+            .flatten();
+        match frame {
+            Some(inner) if inner.hwnd.get() == hwnd => {
+                handle_message(&inner, hwnd, message, wparam, lparam)
+            }
+            _ => DefSubclassProc(hwnd, message, wparam, lparam),
+        }
     }));
-    let result = match result {
-        Ok(value) => value,
-        Err(_) => DefSubclassProc(hwnd, message, wparam, lparam),
-    };
-    if message == WM_NCDESTROY {
-        // Release the subclass' strong reference only after every borrow of it has ended.
-        drop(Rc::from_raw(raw_inner));
-    }
-    result
+    result.unwrap_or_else(|_| DefSubclassProc(hwnd, message, wparam, lparam))
 }
 
 unsafe fn handle_message(
-    inner: &FrameInner,
+    inner: &Rc<FrameInner>,
     hwnd: HWND,
     message: u32,
     wparam: WPARAM,
@@ -309,11 +477,12 @@ unsafe fn handle_message(
     match message {
         WM_GETMINMAXINFO => {
             if let Some(minimum) = inner.options.minimum_size {
-                let dpi = GetDpiForWindow(hwnd).max(96);
+                let result = DefSubclassProc(hwnd, message, wparam, lparam);
+                let scale = inner.scale_factor(hwnd);
                 let info = &mut *(lparam as *mut MINMAXINFO);
-                info.ptMinTrackSize.x = dip_to_px(minimum.width, dpi);
-                info.ptMinTrackSize.y = dip_to_px(minimum.height, dpi);
-                return 0;
+                info.ptMinTrackSize.x = dip_to_px(minimum.width, scale);
+                info.ptMinTrackSize.y = dip_to_px(minimum.height, scale);
+                return result;
             }
         }
         WM_NCCALCSIZE if wparam != 0 => {
@@ -373,14 +542,9 @@ unsafe fn handle_message(
             }
         }
         WM_NCDESTROY => {
-            // `subclass_proc` releases the subclass' reference after this returns.
             RemoveWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID);
             RemovePropW(hwnd, FRAME_PROPERTY.as_ptr());
-            inner.hwnd.set(std::ptr::null_mut());
-            inner.attached.set(false);
-            inner.pressed.set(None);
-            inner.set_hover(None);
-            inner.emit(FrameEvent::Detached);
+            inner.destroyed();
         }
         _ => {}
     }
@@ -426,9 +590,10 @@ unsafe fn hit_test(inner: &FrameInner, hwnd: HWND, lparam: LPARAM) -> u32 {
     ScreenToClient(hwnd, &mut point);
     let mut client = std::mem::zeroed();
     GetClientRect(hwnd, &mut client);
-    let x = px_to_dip(point.x, dpi);
-    let y = px_to_dip(point.y, dpi);
-    let client_width = px_to_dip(client.right, dpi);
+    let scale = inner.scale_factor(hwnd);
+    let x = px_to_dip(point.x, scale);
+    let y = px_to_dip(point.y, scale);
+    let client_width = px_to_dip(client.right, scale);
 
     if y < 0.0 || y >= inner.options.titlebar_height {
         return HTNOWHERE;
@@ -467,12 +632,12 @@ fn button_from_hit(hit: u32) -> Option<CaptionButton> {
     }
 }
 
-fn dip_to_px(value: f32, dpi: u32) -> i32 {
-    (value * dpi as f32 / 96.0).round() as i32
+fn dip_to_px(value: f32, scale: f32) -> i32 {
+    (value * scale).round() as i32
 }
 
-fn px_to_dip(value: i32, dpi: u32) -> f32 {
-    value as f32 * 96.0 / dpi as f32
+fn px_to_dip(value: i32, scale: f32) -> f32 {
+    value as f32 / scale
 }
 
 #[cfg(test)]
@@ -492,11 +657,11 @@ mod tests {
 
     #[test]
     fn dpi_conversion_covers_common_windows_scales() {
-        assert_eq!(dip_to_px(46.0, 96), 46);
-        assert_eq!(dip_to_px(46.0, 120), 58);
-        assert_eq!(dip_to_px(46.0, 144), 69);
-        assert_eq!(dip_to_px(46.0, 168), 81);
-        assert_eq!(dip_to_px(46.0, 192), 92);
-        assert!((px_to_dip(69, 144) - 46.0).abs() < f32::EPSILON);
+        assert_eq!(dip_to_px(46.0, 1.0), 46);
+        assert_eq!(dip_to_px(46.0, 1.25), 58);
+        assert_eq!(dip_to_px(46.0, 1.5), 69);
+        assert_eq!(dip_to_px(46.0, 1.75), 81);
+        assert_eq!(dip_to_px(46.0, 2.0), 92);
+        assert!((px_to_dip(69, 1.5) - 46.0).abs() < f32::EPSILON);
     }
 }

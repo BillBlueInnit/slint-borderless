@@ -54,7 +54,17 @@ export component AppWindow inherits Window {
         Rectangle {
             height: 48px; // 必须与 FrameOptions.titlebar_height 一致
             background: #111827;
-            // 在这里自由添加标题、标签页或其他内容
+            HorizontalLayout {
+                spacing: 0px;
+                Rectangle { horizontal-stretch: 1; }
+                for glyph in ["−", "□", "×"]: Text {
+                    width: 46px;
+                    text: glyph;
+                    color: white;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
         }
         Rectangle { background: #eef2f7; }
     }
@@ -198,7 +208,7 @@ Win32TitleBar {
 - 右侧依次为最小化、最大化、关闭；
 - 每个按钮宽度等于 `FrameOptions.caption_button_width`。
 
-默认尺寸为标题栏 `48 DIP`、按钮 `46 DIP`。crate 会按当前窗口 DPI 转换为物理像素。
+默认标题栏高 `48 DIP`，每个按钮宽 `46 DIP`，均按 Slint 窗口当前的缩放系数显示。
 
 ## 在标题栏中放菜单、搜索框和按钮
 
@@ -249,7 +259,7 @@ frame.set_client_areas(vec![
 | `rounded_corners` | `true` | 请求 Windows 11 DWM 圆角 |
 | `client_areas` | 空 | 标题栏中的 Slint 交互区 |
 
-所有尺寸都是逻辑像素。100%、125%、150%、175% 和 200% 缩放都会在每次命中测试时根据 `GetDpiForWindow` 计算，不写死屏幕分辨率。
+标题栏、交互区和最小尺寸使用 Slint 逻辑像素，并遵循 `SLINT_SCALE_FACTOR`。原生窗口的缩放边缘宽度按显示器 DPI 计算。
 
 ## 多窗口
 
@@ -264,7 +274,7 @@ let tool_frame = FrameController::attach(&tool_window, FrameOptions::default())?
 
 ## 已经使用 rendering notifier
 
-常规 `attach` 会占用该窗口的 Slint rendering notifier。如果应用已经用它做自定义 OpenGL/WGPU 渲染，请在自己的 `RenderingSetup` 回调中使用：
+常规 `attach` 在 Slint 事件循环中等待原生窗口句柄，支持软件渲染。应用仍可注册自己的 rendering notifier。如果 HWND 已经创建，需要同步安装边框，可以调用：
 
 ```rust
 let controller = FrameController::attach_window(window, FrameOptions::default())?;
@@ -278,14 +288,14 @@ let controller = FrameController::attach_window(window, FrameOptions::default())
 frame.detach()?;
 ```
 
-这会安全移除 Win32 subclass、恢复原窗口 style，并触发 `SWP_FRAMECHANGED`。普通应用无需手动调用；窗口收到 `WM_NCDESTROY` 时会自动清理。
+首次安装前调用会取消挂载。安装后调用会移除 Win32 subclass 及挂载时新增的样式位。窗口收到 `WM_NCDESTROY` 时会自动清理。
 
 ## 安全设计
 
 - 所有公开 API 都是安全 Rust；
 - 控制器有意保持 `!Send + !Sync`，要求在 Slint UI 线程使用；
 - 使用 `SetWindowSubclass`，避免直接覆盖和全局保存 `WNDPROC`；
-- 每个 HWND 持有独立引用计数状态，窗口销毁时释放；
+- UI 线程按窗口管理边框状态，Slint 重建 HWND 时会重新安装自动挂载的边框；
 - 用户事件回调使用 `catch_unwind`，panic 不会跨越 Win32 FFI 边界；
 - 未处理消息全部转发给 `DefSubclassProc`；
 - 不使用 `WS_POPUP`，不模拟 Windows 窗口管理器。

@@ -3939,6 +3939,7 @@ dependencies = [
 name = "slint-borderless"
 version = "0.1.1"
 dependencies = [
+ "i-slint-core",
  "raw-window-handle",
  "slint",
  "windows-sys 0.61.2",

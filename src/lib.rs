@@ -170,11 +170,10 @@ pub struct FrameController {
 }
 
 impl FrameController {
-    /// Attach automatically during Slint's first `RenderingSetup` callback.
+    /// Attach on the Slint event loop when the native window handle becomes available.
     ///
-    /// This is the one-line API for normal applications. It occupies Slint's
-    /// rendering notifier for this window; use [`Self::attach_window`] if the
-    /// application already owns that notifier.
+    /// This works with software rendering and leaves the rendering notifier available.
+    /// If Slint recreates the native window, the frame is installed again until detached.
     pub fn attach<C: ComponentHandle + 'static>(
         component: &C,
         options: FrameOptions,
@@ -184,8 +183,7 @@ impl FrameController {
 
     /// Attach immediately to an already-created Slint window.
     ///
-    /// Call this from the application's own `RenderingSetup` notifier when it
-    /// needs to keep using that notifier for custom rendering.
+    /// The native window handle must already be available.
     pub fn attach_window(
         window: &slint::Window,
         options: FrameOptions,
@@ -223,7 +221,7 @@ impl FrameController {
         self.inner.last_error()
     }
 
-    /// Restore the normal Windows non-client frame and remove the subclass.
+    /// Cancel automatic installation or restore the frame and remove the subclass.
     pub fn detach(&self) -> Result<(), FrameError> {
         self.inner.detach()
     }

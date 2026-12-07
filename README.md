@@ -58,7 +58,17 @@ export component AppWindow inherits Window {
         Rectangle {
             height: 48px; // must match FrameOptions.titlebar_height
             background: #111827;
-            // Put a title, tabs or anything else here
+            HorizontalLayout {
+                spacing: 0px;
+                Rectangle { horizontal-stretch: 1; }
+                for glyph in ["−", "□", "×"]: Text {
+                    width: 46px;
+                    text: glyph;
+                    color: white;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
         }
         Rectangle { background: #eef2f7; }
     }
@@ -205,8 +215,7 @@ If you don't want the bundled component at all, draw whatever visuals you like. 
 - minimize, maximize and close sit on the right, in that order;
 - each button's width equals `FrameOptions.caption_button_width`.
 
-The defaults are a `48 DIP` title bar and `46 DIP` buttons. The crate converts them to physical pixels using the
-window's current DPI.
+The defaults are a `48 DIP` title bar and `46 DIP` buttons. They follow the Slint window's current scale factor.
 
 ## Menus, search boxes and buttons in the title bar
 
@@ -258,8 +267,8 @@ Hit-testing priority: window resize edges → the three system buttons → custo
 | `rounded_corners` | `true` | Request Windows 11 DWM rounded corners |
 | `client_areas` | empty | Interactive Slint regions inside the title bar |
 
-All sizes are logical pixels. At 100%, 125%, 150%, 175% and 200% scaling they are converted on every hit test
-using `GetDpiForWindow`; no screen resolution is hard-coded.
+Title-bar controls, client areas and the minimum size use Slint logical pixels, including any
+`SLINT_SCALE_FACTOR` override. The native resize borders use the monitor DPI.
 
 ## Multiple windows
 
@@ -275,8 +284,9 @@ Attaching the same window twice returns `FrameError::AlreadyAttached`.
 
 ## If you already use the rendering notifier
 
-The regular `attach` takes over the window's Slint rendering notifier. If your application already uses it for
-custom OpenGL/WGPU rendering, call this from your own `RenderingSetup` callback instead:
+The regular `attach` waits for the native window handle on the Slint event loop and works with software
+rendering. Your application can also register a rendering notifier. To install the frame synchronously
+when the HWND already exists, use:
 
 ```rust
 let controller = FrameController::attach_window(window, FrameOptions::default())?;
@@ -290,7 +300,7 @@ The HWND must already exist at that point, otherwise `FrameError::WindowHandleUn
 frame.detach()?;
 ```
 
-This safely removes the Win32 subclass, restores the original window style and triggers `SWP_FRAMECHANGED`.
+This cancels pending installation or removes the installed Win32 subclass and the style bits it added.
 Regular applications don't need to call it; cleanup happens automatically when the window receives
 `WM_NCDESTROY`.
 
@@ -299,7 +309,7 @@ Regular applications don't need to call it; cleanup happens automatically when t
 - The entire public API is safe Rust;
 - controllers are intentionally `!Send + !Sync` and must be used on the Slint UI thread;
 - uses `SetWindowSubclass` instead of overwriting and globally storing a `WNDPROC`;
-- each HWND owns reference-counted state that is released when the window is destroyed;
+- frame state is tracked per window on its UI thread, including when Slint recreates the HWND;
 - user event callbacks run inside `catch_unwind`, so panics never cross the Win32 FFI boundary;
 - all unhandled messages are forwarded to `DefSubclassProc`;
 - no `WS_POPUP`, and no emulation of the Windows window manager.
