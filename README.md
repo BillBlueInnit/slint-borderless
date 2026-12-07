@@ -21,6 +21,8 @@ your application.
 
 ## Platforms and versions
 
+In 0.1.2, `FrameController::attach` also works with software rendering. Caption buttons follow the Slint window’s scale factor, and setting `minimum_size` preserves Slint’s maximum window size.
+
 - Windows 10/11;
 - Rust 1.92+ with the MSVC toolchain;
 - Slint 1.18;
@@ -35,7 +37,7 @@ If you draw the title bar yourself, all you need is the dependency and a single 
 ```toml
 [dependencies]
 slint = "1.18"
-slint-borderless = "0.1"
+slint-borderless = "0.1.2"
 ```
 
 When developing against a local checkout, use a path dependency:
@@ -111,11 +113,11 @@ Reference the crate both as a normal dependency and as a build dependency:
 ```toml
 [dependencies]
 slint = "1.18"
-slint-borderless = "0.1"
+slint-borderless = "0.1.2"
 
 [build-dependencies]
 slint-build = "1.18"
-slint-borderless = "0.1"
+slint-borderless = "0.1.2"
 ```
 
 ### build.rs

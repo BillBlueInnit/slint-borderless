@@ -18,6 +18,8 @@ crate 同时附带一个可选的 `Win32TitleBar` Slint 组件。它包含默认
 
 ## 平台和版本
 
+从 0.1.2 起，`FrameController::attach` 也支持软件渲染。标题栏按钮的点击区域遵循 Slint 窗口的缩放系数，设置 `minimum_size` 后仍会保留 Slint 的最大窗口尺寸限制。
+
 - Windows 10/11；
 - Rust 1.92+ MSVC 工具链；
 - Slint 1.18；
@@ -32,7 +34,7 @@ crate 同时附带一个可选的 `Win32TitleBar` Slint 组件。它包含默认
 ```toml
 [dependencies]
 slint = "1.18"
-slint-borderless = "0.1"
+slint-borderless = "0.1.2"
 ```
 
 本仓库内开发时可使用路径依赖：
@@ -106,11 +108,11 @@ crate 发布的 `ui/titlebar.slint` 包含：
 ```toml
 [dependencies]
 slint = "1.18"
-slint-borderless = "0.1"
+slint-borderless = "0.1.2"
 
 [build-dependencies]
 slint-build = "1.18"
-slint-borderless = "0.1"
+slint-borderless = "0.1.2"
 ```
 
 ### build.rs
