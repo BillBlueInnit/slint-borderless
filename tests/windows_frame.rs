@@ -16,6 +16,7 @@ use windows_sys::Win32::{
 };
 
 slint::slint! {
+    #[edition = "1.19"]
     export component TestWindow inherits Window {
         preferred-width: 480px;
         preferred-height: 320px;

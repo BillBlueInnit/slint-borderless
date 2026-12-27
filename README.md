@@ -21,11 +21,11 @@ your application.
 
 ## Platforms and versions
 
-In 0.1.2, `FrameController::attach` also works with software rendering. Caption buttons follow the Slint window’s scale factor, and setting `minimum_size` preserves Slint’s maximum window size.
+`slint-borderless` 0.1.4 uses Slint 1.19.1 and requires Rust 1.95 or later. The demo and tests use Slint edition 1.19.
 
 - Windows 10/11;
-- Rust 1.92+ with the MSVC toolchain;
-- Slint 1.18;
+- Rust 1.95+ with the MSVC toolchain;
+- Slint 1.19.1;
 - licensed under MIT.
 
 Non-Windows targets still compile, but `attach` returns `FrameError::UnsupportedPlatform`.
@@ -36,8 +36,8 @@ If you draw the title bar yourself, all you need is the dependency and a single 
 
 ```toml
 [dependencies]
-slint = "1.18"
-slint-borderless = "0.1.3"
+slint = "1.19.1"
+slint-borderless = "0.1.4"
 ```
 
 When developing against a local checkout, use a path dependency:
@@ -45,6 +45,8 @@ When developing against a local checkout, use a path dependency:
 ```toml
 slint-borderless = { path = "../slint-borderless" }
 ```
+
+For inline UI, put `#[edition = "1.19"]` at the start of the `slint::slint!` macro body. For `.slint` files, set the edition in `build.rs` as shown below.
 
 The Slint root window must use `preferred-width` / `preferred-height`. Do not set `width` and `height` as fixed
 constraints, otherwise the Slint backend may mark the window as non-resizable.
@@ -112,12 +114,12 @@ Reference the crate both as a normal dependency and as a build dependency:
 
 ```toml
 [dependencies]
-slint = "1.18"
-slint-borderless = "0.1.3"
+slint = "1.19.1"
+slint-borderless = "0.1.4"
 
 [build-dependencies]
-slint-build = "1.18"
-slint-borderless = "0.1.3"
+slint-build = "1.19.1"
+slint-borderless = "0.1.4"
 ```
 
 ### build.rs
@@ -130,6 +132,7 @@ fn main() {
     )]);
 
     let config = slint_build::CompilerConfiguration::new()
+        .with_edition((1, 19))
         .with_library_paths(libraries);
     slint_build::compile_with_config("ui/app.slint", config).unwrap();
 }
@@ -190,7 +193,7 @@ Each of the three `Win32TitleBar` buttons can be replaced independently. Transpa
 ICO works too, but requires enabling Slint's additional image formats.
 
 ```toml
-slint = { version = "1.18", features = ["image-default-formats"] }
+slint = { version = "1.19.1", features = ["image-default-formats"] }
 ```
 
 ```slint
@@ -265,7 +268,7 @@ Hit-testing priority: window resize edges → the three system buttons → custo
 |---|---:|---|
 | `titlebar_height` | `48.0` | Height of the custom-drawn title bar, in DIP |
 | `caption_button_width` | `46.0` | Width of each system button, in DIP |
-| `minimum_size` | `None` | Optional minimum outer window size |
+| `minimum_size` | `None` | Optional minimum outer window size. Slint’s maximum size still applies. |
 | `rounded_corners` | `true` | Request Windows 11 DWM rounded corners |
 | `client_areas` | empty | Interactive Slint regions inside the title bar |
 

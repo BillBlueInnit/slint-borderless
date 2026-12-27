@@ -1,11 +1,10 @@
 [package]
 name = "slint-borderless"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
-rust-version = "1.92"
+rust-version = "1.95"
 description = "Safe Windows-native borderless window integration for Slint"
 documentation = "https://docs.rs/slint-borderless"
-homepage = "https://github.com/BillBlueInnit/slint-borderless"
 repository = "https://github.com/BillBlueInnit/slint-borderless"
 readme = "README.md"
 license = "MIT"
@@ -14,14 +13,14 @@ categories = ["gui", "os::windows-apis"]
 
 [dependencies]
 raw-window-handle = "0.6"
-slint = { version = "1.18", default-features = false, features = [
+slint = { version = "1.19.1", default-features = false, features = [
     "compat-1-2",
     "raw-window-handle-06",
     "std",
 ] }
 
 [target.'cfg(windows)'.dependencies]
-i-slint-core = { version = "1.18", default-features = false }
+i-slint-core = { version = "1.19.1", default-features = false }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
@@ -35,4 +34,4 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
-slint = { version = "1.18", features = ["raw-window-handle-06"] }
+slint = { version = "1.19.1", features = ["raw-window-handle-06"] }

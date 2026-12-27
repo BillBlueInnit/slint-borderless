@@ -18,11 +18,11 @@ crate 同时附带一个可选的 `Win32TitleBar` Slint 组件。它包含默认
 
 ## 平台和版本
 
-从 0.1.2 起，`FrameController::attach` 也支持软件渲染。标题栏按钮的点击区域遵循 Slint 窗口的缩放系数，设置 `minimum_size` 后仍会保留 Slint 的最大窗口尺寸限制。
+`slint-borderless` 0.1.4 使用 Slint 1.19.1，最低 Rust 版本为 1.95。示例和测试采用 Slint 语言版本 1.19。
 
 - Windows 10/11；
-- Rust 1.92+ MSVC 工具链；
-- Slint 1.18；
+- Rust 1.95 或更高版本，使用 MSVC 工具链；
+- Slint 1.19.1；
 - crate 使用 MIT 许可证。
 
 非 Windows 目标可以编译依赖，但调用 `attach` 会返回 `FrameError::UnsupportedPlatform`。
@@ -33,8 +33,8 @@ crate 同时附带一个可选的 `Win32TitleBar` Slint 组件。它包含默认
 
 ```toml
 [dependencies]
-slint = "1.18"
-slint-borderless = "0.1.3"
+slint = "1.19.1"
+slint-borderless = "0.1.4"
 ```
 
 本仓库内开发时可使用路径依赖：
@@ -42,6 +42,8 @@ slint-borderless = "0.1.3"
 ```toml
 slint-borderless = { path = "../slint-borderless" }
 ```
+
+如果使用 `slint::slint!` 内联定义界面，请在宏体开头加上 `#[edition = "1.19"]`。使用独立的 `.slint` 文件时，请按下方 `build.rs` 示例设置语言版本。
 
 Slint 根窗口必须使用 `preferred-width` / `preferred-height`，不要把 `width` 和 `height` 写成固定约束，否则 Slint 后端可能把窗口标记为不可缩放。
 
@@ -107,12 +109,12 @@ crate 发布的 `ui/titlebar.slint` 包含：
 
 ```toml
 [dependencies]
-slint = "1.18"
-slint-borderless = "0.1.3"
+slint = "1.19.1"
+slint-borderless = "0.1.4"
 
 [build-dependencies]
-slint-build = "1.18"
-slint-borderless = "0.1.3"
+slint-build = "1.19.1"
+slint-borderless = "0.1.4"
 ```
 
 ### build.rs
@@ -125,6 +127,7 @@ fn main() {
     )]);
 
     let config = slint_build::CompilerConfiguration::new()
+        .with_edition((1, 19))
         .with_library_paths(libraries);
     slint_build::compile_with_config("ui/app.slint", config).unwrap();
 }
@@ -184,7 +187,7 @@ frame.on_event(move |event| {
 `Win32TitleBar` 的三个按钮都能独立替换。推荐使用透明 SVG 或 PNG；ICO 也可以使用，但需要让 Slint 启用额外图片格式。
 
 ```toml
-slint = { version = "1.18", features = ["image-default-formats"] }
+slint = { version = "1.19.1", features = ["image-default-formats"] }
 ```
 
 ```slint
@@ -257,7 +260,7 @@ frame.set_client_areas(vec![
 |---|---:|---|
 | `titlebar_height` | `48.0` | 自绘标题栏高度，单位 DIP |
 | `caption_button_width` | `46.0` | 每个系统按钮宽度，单位 DIP |
-| `minimum_size` | `None` | 可选最小窗口外部尺寸 |
+| `minimum_size` | `None` | 可选的最小窗口外部尺寸，保留 Slint 设置的最大尺寸限制 |
 | `rounded_corners` | `true` | 请求 Windows 11 DWM 圆角 |
 | `client_areas` | 空 | 标题栏中的 Slint 交互区 |
 
